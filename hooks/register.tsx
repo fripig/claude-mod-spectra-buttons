@@ -1,8 +1,13 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
+import type { Current } from '../types'
+
 const MAX = 9
-const commands = atom({ plugin: 'spectra-buttons', key: 'commands' } as const, [] as string[])
+// 清單綁著產生它的 session id：/clear、resume 之後 process 還在、state 也還在，
+// 不比對的話會顯示上一個對話（或別的 space）的 change
+const current = atom({ plugin: 'spectra-buttons', key: 'current' } as const, { sessionId: '', list: [] } as Current)
+const clear = { sessionId: '', list: [] } as Current
 
 // `/spectra-<skill>` 後面可帶一個參數（change 名、gl-<id>-…、#<id>）；只收 ASCII token，
 // 避免把句子後面的中文一起吃進去
@@ -26,13 +31,31 @@ export const extractCommands = (text: string): string[] => {
 
 export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
-    if (!e.agentId) await update($, commands, () => extractCommands(e.answer))
+    if (!e.agentId) {
+      const sessionId = await $.session.id()
+      // 中斷或出錯的回覆不可信，清掉，別讓上一輪的按鈕卡著
+      const list = e.reason === 'answer' ? extractCommands(e.answer) : []
+      await update($, current, () => ({ sessionId, list }))
+    }
+    return next(e)
+  })
+
+  // 送出新 prompt 代表已經往下走了，舊按鈕收掉
+  on('prompt.submit', async ($, e, next) => {
+    await update($, current, () => clear)
+    return next(e)
+  })
+
+  // /clear、resume、離開：清掉，不帶進下一個對話
+  on('session.end', async ($, e, next) => {
+    await update($, current, () => clear)
     return next(e)
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const list = await read($, commands)
+    const { sessionId, list } = await read($, current)
     if (e.props.hasSurvey || e.props.isWorking || list.length === 0) return next(e)
+    if (sessionId !== (await $.session.id())) return next(e)
 
     const { Box, Button, Text } = $.ui.resolve(e)
 
@@ -49,7 +72,7 @@ export const register: Register = on => {
             {cmd}
           </Button>
         ))}
-        <Button key="dismiss" role="dismiss" dimColor onPress={() => void update($, commands, () => [])}>
+        <Button key="dismiss" role="dismiss" dimColor onPress={() => void update($, current, () => clear)}>
           ✕
         </Button>
       </Box>

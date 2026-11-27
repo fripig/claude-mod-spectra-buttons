@@ -36,3 +36,45 @@ test('git push 連同 ASCII 參數一起抓，與 /spectra-* 依出現順序排�
   ])
   expect(extractCommands('見 my-git push 與 legit push')).toEqual([])
 })
+
+const BAND = {
+  plugin: 'spectra-buttons',
+  component: 'AbovePrompt',
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10 },
+} as const
+
+const turn = (answer: string, reason: 'answer' | 'aborted' = 'answer') =>
+  ({ answer, reason, isAborted: reason === 'aborted', durationMs: 1, turnId: 't' }) as never
+
+test('別的 session 留下的清單不顯示；中斷與送出新 prompt 會清掉', async ($, on) => {
+  let sessionId = 's1'
+  on('session.id', () => ({ value: sessionId }))
+  on('turn.complete', () => ({ text: '' }) as never)
+  on('prompt.submit', (_, e) => e as never)
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+
+  const shows = async () => {
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' } as never)
+    const hit = await ui.find({ type: 'Text', text: /spectra:/ })
+    await ui.unmount()
+    return Boolean(hit)
+  }
+
+  await $.turn.complete(turn('跑 /spectra-apply gl-1-x'))
+  expect(await shows()).toBe(true)
+
+  sessionId = 's2'
+  expect(await shows()).toBe(false)
+
+  await $.turn.complete(turn('跑 /spectra-apply gl-2-y'))
+  expect(await shows()).toBe(true)
+  await $.turn.complete(turn('跑 /spectra-apply gl-2-y', 'aborted'))
+  expect(await shows()).toBe(false)
+
+  await $.turn.complete(turn('跑 /spectra-apply gl-2-y'))
+  await $.prompt.submit({ text: 'hi' } as never)
+  expect(await shows()).toBe(false)
+})

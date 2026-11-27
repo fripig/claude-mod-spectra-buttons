@@ -1,7 +1,7 @@
-export type Commands = string[]
+export type Current = { sessionId: string; list: string[] }
 
 declare module 'claude-code' {
   interface PluginState {
-    'spectra-buttons': { commands: Commands }
+    'spectra-buttons': { current: Current }
   }
 }
